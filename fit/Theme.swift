@@ -74,6 +74,7 @@ enum Theme {
 
     static let tint = Color(light: 0x1F4FBF, dark: 0x7FA2F5)
     static let up = Color(light: 0x1E7F48, dark: 0x4CC27F)
+    static let caution = Color(light: 0x9A6400, dark: 0xF4B400)
     static let down = Color(light: 0xBF3A2B, dark: 0xF2675A)
 }
 
@@ -270,6 +271,48 @@ struct PlateStripe: View {
         }
         .accessibilityElement()
         .accessibilityLabel(groups.map(\.name).formatted(.list(type: .and)))
+    }
+}
+
+// MARK: - Pill picker
+
+/// Segmented control in the app's own style: an ink pill slides to the selection.
+struct PillPicker<Value: Hashable>: View {
+    @Binding var selection: Value
+    let options: [Value]
+    let title: (Value) -> String
+
+    @Namespace private var namespace
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(options, id: \.self) { option in
+                let selected = option == selection
+                Button {
+                    withAnimation(.snappy(duration: 0.25)) { selection = option }
+                } label: {
+                    Text(title(option))
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(selected ? Theme.ground : Theme.ink)
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 8)
+                        .background {
+                            if selected {
+                                Capsule()
+                                    .fill(Theme.ink)
+                                    .matchedGeometryEffect(id: "pill", in: namespace)
+                            }
+                        }
+                        .contentShape(.capsule)
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+        .padding(3)
+        .background(Theme.sunken, in: .capsule)
+        .sensoryFeedback(.selection, trigger: selection)
     }
 }
 

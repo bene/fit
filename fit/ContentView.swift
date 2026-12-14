@@ -9,12 +9,12 @@ import SwiftUI
 import SwiftData
 
 enum AppTab: Hashable {
-    case today, exercises, history
+    case today, progress, exercises, history
 }
 
 enum Route: Hashable {
     case log(Exercise, ExerciseVariant?)
-    case exercise(Exercise)
+    case exercise(Exercise, ExerciseVariant? = nil)
     case workout(Workout)
 }
 
@@ -25,6 +25,9 @@ struct ContentView: View {
         TabView(selection: $tab) {
             Tab("Today", systemImage: "figure.strengthtraining.traditional", value: AppTab.today) {
                 TodayView()
+            }
+            Tab("Progress", systemImage: "chart.line.uptrend.xyaxis", value: AppTab.progress) {
+                ProgressScreen()
             }
             Tab("Exercises", systemImage: "dumbbell.fill", value: AppTab.exercises) {
                 ExerciseLibraryView()
@@ -45,8 +48,8 @@ extension View {
                 switch route {
                 case let .log(exercise, variant):
                     LogSetView(exercise: exercise, variant: variant)
-                case let .exercise(exercise):
-                    ExerciseDetailView(exercise: exercise)
+                case let .exercise(exercise, variant):
+                    ExerciseDetailView(exercise: exercise, variant: variant)
                 case let .workout(workout):
                     WorkoutDetailView(workout: workout)
                 }
@@ -72,6 +75,7 @@ enum DebugLaunch {
         switch screen {
         case "library", "detail", "editor": .exercises
         case "history", "workout": .history
+        case "progress": .progress
         default: .today
         }
     }

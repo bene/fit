@@ -103,7 +103,7 @@ struct LogSetView: View {
             }
             ToolbarItem(placement: .primaryAction) {
                 Menu {
-                    NavigationLink(value: Route.exercise(exercise)) {
+                    NavigationLink(value: Route.exercise(exercise, variant)) {
                         Label("History & progress", systemImage: "chart.xyaxis.line")
                     }
                     Button {

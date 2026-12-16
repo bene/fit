@@ -151,7 +151,9 @@ final class SetEntry {
     var volumeKg: Double { weightKg * Double(reps) }
 
     /// Epley estimate. Good enough to compare sets with different rep counts.
-    var estimatedOneRepMax: Double {
+    var estimatedOneRepMax: Double { Self.estimatedOneRepMax(weightKg: weightKg, reps: reps) }
+
+    static func estimatedOneRepMax(weightKg: Double, reps: Int) -> Double {
         guard reps > 1 else { return weightKg }
         return weightKg * (1 + Double(reps) / 30)
     }

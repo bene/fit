@@ -46,6 +46,26 @@ enum ProgressRange: String, CaseIterable, Identifiable {
 
 // MARK: - Lift history
 
+/// A set's values, read from the store once so sorting and grouping stay in memory.
+struct SetSnapshot {
+    let entry: SetEntry
+    let timestamp: Date
+    let weightKg: Double
+    let reps: Int
+
+    init(_ entry: SetEntry) {
+        self.entry = entry
+        timestamp = entry.timestamp
+        weightKg = entry.weightKg
+        reps = entry.reps
+    }
+
+    /// Estimated 1 rep max in kg, or reps for bodyweight-only lifts.
+    func metric(_ usesWeight: Bool) -> Double {
+        usesWeight ? SetEntry.estimatedOneRepMax(weightKg: weightKg, reps: reps) : Double(reps)
+    }
+}
+
 /// One exercise + variant in one workout.
 struct LiftSession: Identifiable {
     let workout: Workout
@@ -55,24 +75,41 @@ struct LiftSession: Identifiable {
     let metric: Double
     /// The best metric before this session; nil for the first session.
     let previousBest: Double?
+    let date: Date
+    let heaviestKg: Double
+    let volumeKg: Double
+    let totalReps: Int
 
     var id: PersistentIdentifier { workout.persistentModelID }
-    var date: Date { sets.first?.timestamp ?? workout.startedAt }
     var isRecord: Bool { previousBest.map { metric > $0 + 0.001 } ?? false }
-    var heaviestKg: Double { sets.map(\.weightKg).max() ?? 0 }
-    var volumeKg: Double { sets.reduce(0) { $0 + $1.volumeKg } }
-    var totalReps: Int { sets.reduce(0) { $0 + $1.reps } }
+
+    /// `snapshots` must be sorted by time.
+    fileprivate init?(workout: Workout, snapshots: [SetSnapshot], usesWeight: Bool, previousBest: Double?) {
+        guard let first = snapshots.first,
+              let top = snapshots.max(by: { $0.metric(usesWeight) < $1.metric(usesWeight) }) else { return nil }
+        self.workout = workout
+        self.sets = snapshots.map(\.entry)
+        self.top = top.entry
+        self.metric = top.metric(usesWeight)
+        self.previousBest = previousBest
+        self.date = first.timestamp
+        self.heaviestKg = snapshots.map(\.weightKg).max() ?? 0
+        self.volumeKg = snapshots.reduce(0) { $0 + $1.weightKg * Double($1.reps) }
+        self.totalReps = snapshots.reduce(0) { $0 + $1.reps }
+    }
 }
 
 /// Every session of one exercise + variant, oldest first, with records marked.
 struct LiftHistory: Identifiable {
+    let id: String
     let exercise: Exercise
     let variant: ExerciseVariant?
     /// False for lifts only ever done at bodyweight: progress is then measured in reps.
     let usesWeight: Bool
     let sessions: [LiftSession]
-
-    var id: String { ExerciseBlock.key(exercise, variant) }
+    /// The first session that reached the all-time best.
+    let bestSession: LiftSession?
+    let sessionsSinceBest: Int
 
     /// "Bench press (barbell)"
     var name: String {
@@ -80,40 +117,43 @@ struct LiftHistory: Identifiable {
         return "\(exercise.name) (\(variant.name.lowercased()))"
     }
 
+    /// Builds the history from sets in any order. Deleted sets and sets outside a workout are skipped.
     init(exercise: Exercise, variant: ExerciseVariant?, sets: [SetEntry]) {
+        var byWorkout: [PersistentIdentifier: (workout: Workout, snapshots: [SetSnapshot])] = [:]
+        for set in sets where !set.isDeleted {
+            guard let workout = set.workout else { continue }
+            byWorkout[workout.persistentModelID, default: (workout, [])].snapshots.append(SetSnapshot(set))
+        }
+        self.init(
+            exercise: exercise,
+            variant: variant,
+            workouts: byWorkout.values.map { ($0.workout, $0.snapshots.sorted { $0.timestamp < $1.timestamp }) }
+        )
+    }
+
+    /// `workouts` holds each workout's sets of this lift, sorted by time.
+    fileprivate init(exercise: Exercise, variant: ExerciseVariant?, workouts: [(workout: Workout, snapshots: [SetSnapshot])]) {
+        self.id = ExerciseBlock.key(exercise, variant)
         self.exercise = exercise
         self.variant = variant
-        let live = sets.filter { !$0.isDeleted && $0.workout != nil }
-        let usesWeight = live.contains { $0.weightKg > 0 }
+        let usesWeight = workouts.contains { $0.snapshots.contains { $0.weightKg > 0 } }
         self.usesWeight = usesWeight
 
-        let grouped = Dictionary(grouping: live) { $0.workout!.persistentModelID }
-        let ordered = grouped.values
-            .map { $0.sorted { $0.timestamp < $1.timestamp } }
-            .sorted { ($0.first?.timestamp ?? .distantPast) < ($1.first?.timestamp ?? .distantPast) }
-
+        let ordered = workouts
+            .filter { !$0.snapshots.isEmpty }
+            .sorted { $0.snapshots[0].timestamp < $1.snapshots[0].timestamp }
+        var sessions: [LiftSession] = []
         var best: Double?
-        var result: [LiftSession] = []
-        for sets in ordered {
-            guard let workout = sets.first?.workout,
-                  let top = sets.max(by: { Self.metric($0, usesWeight) < Self.metric($1, usesWeight) }) else { continue }
-            let metric = Self.metric(top, usesWeight)
-            result.append(LiftSession(workout: workout, sets: sets, top: top, metric: metric, previousBest: best))
-            best = max(best ?? metric, metric)
+        var bestIndex: Int?
+        for (workout, snapshots) in ordered {
+            guard let session = LiftSession(workout: workout, snapshots: snapshots, usesWeight: usesWeight, previousBest: best) else { continue }
+            if bestIndex.map({ session.metric > sessions[$0].metric }) ?? true { bestIndex = sessions.count }
+            sessions.append(session)
+            best = max(best ?? session.metric, session.metric)
         }
-        self.sessions = result
-    }
-
-    static func metric(_ set: SetEntry, _ usesWeight: Bool) -> Double {
-        usesWeight ? set.estimatedOneRepMax : Double(set.reps)
-    }
-
-    /// The first session that reached the all-time best.
-    var bestSession: LiftSession? { sessions.max { $0.metric < $1.metric } }
-
-    var sessionsSinceBest: Int {
-        guard let best = bestSession, let index = sessions.firstIndex(where: { $0.id == best.id }) else { return 0 }
-        return sessions.count - 1 - index
+        self.sessions = sessions
+        self.bestSession = bestIndex.map { sessions[$0] }
+        self.sessionsSinceBest = bestIndex.map { sessions.count - 1 - $0 } ?? 0
     }
 
     /// Change in the metric per 30 days, from a least-squares fit over recent sessions.
@@ -133,18 +173,129 @@ struct LiftHistory: Identifiable {
         guard variance > 0 else { return nil }
         return covariance / variance * 30
     }
+}
 
-    /// Histories for every lift that appears in these workouts.
-    static func all(from workouts: [Workout]) -> [LiftHistory] {
-        var buckets: [String: (Exercise, ExerciseVariant?, [SetEntry])] = [:]
-        for workout in workouts {
-            for set in workout.sortedSets {
-                guard let exercise = set.exercise else { continue }
-                let key = ExerciseBlock.key(exercise, set.variant)
-                buckets[key, default: (exercise, set.variant, [])].2.append(set)
-            }
+// MARK: - Training log
+
+/// The whole history, read from the store once into plain values: everything the progress
+/// report needs that doesn't depend on the selected range.
+struct TrainingLog {
+    struct Entry {
+        let start: Date
+        /// Start of the calendar week the workout began in.
+        let week: Date
+        let sets: Int
+        let volumeKg: Double
+        /// Primary muscle counts a full set, secondary muscles half a set.
+        let muscleSets: [MuscleGroup: Double]
+    }
+
+    /// Workouts with at least one set, oldest first.
+    let workouts: [Entry]
+    let lifts: [LiftHistory]
+    let lastTrained: [MuscleGroup: Date]
+
+    init(workouts all: [Workout], calendar: Calendar = .current) {
+        struct LiftKey: Hashable {
+            let exercise: PersistentIdentifier
+            let variant: PersistentIdentifier?
         }
-        return buckets.values.map { LiftHistory(exercise: $0.0, variant: $0.1, sets: $0.2) }
+        typealias Lift = (exercise: Exercise, variant: ExerciseVariant?, workouts: [(workout: Workout, snapshots: [SetSnapshot])])
+
+        var entries: [Entry] = []
+        var lifts: [LiftKey: Lift] = [:]
+        var musclesByExercise: [PersistentIdentifier: [MuscleGroup]] = [:]
+        var lastTrained: [MuscleGroup: Date] = [:]
+
+        for workout in all where !workout.isDeleted {
+            var sets: [(snapshot: SetSnapshot, exercise: Exercise?, variant: ExerciseVariant?)] = []
+            for set in workout.sets ?? [] where !set.isDeleted {
+                sets.append((SetSnapshot(set), set.exercise, set.variant))
+            }
+            guard !sets.isEmpty else { continue }
+            sets.sort { $0.snapshot.timestamp < $1.snapshot.timestamp }
+
+            var volume = 0.0
+            var muscleSets: [MuscleGroup: Double] = [:]
+            var perLift: [LiftKey: [SetSnapshot]] = [:]
+            for (snapshot, exercise, variant) in sets {
+                volume += snapshot.weightKg * Double(snapshot.reps)
+                guard let exercise else { continue }
+                let exerciseID = exercise.persistentModelID
+                let groups: [MuscleGroup]
+                if let known = musclesByExercise[exerciseID] {
+                    groups = known
+                } else {
+                    groups = exercise.muscleGroups
+                    musclesByExercise[exerciseID] = groups
+                }
+                for (index, group) in groups.enumerated() {
+                    muscleSets[group, default: 0] += index == 0 ? 1 : 0.5
+                    lastTrained[group] = max(lastTrained[group] ?? .distantPast, snapshot.timestamp)
+                }
+                let key = LiftKey(exercise: exerciseID, variant: variant?.persistentModelID)
+                if lifts[key] == nil { lifts[key] = (exercise, variant, []) }
+                perLift[key, default: []].append(snapshot)
+            }
+            for (key, snapshots) in perLift {
+                lifts[key]?.workouts.append((workout, snapshots))
+            }
+
+            let start = workout.startedAt
+            let week = calendar.dateInterval(of: .weekOfYear, for: start)?.start ?? calendar.startOfDay(for: start)
+            entries.append(Entry(start: start, week: week, sets: sets.count, volumeKg: volume, muscleSets: muscleSets))
+        }
+
+        self.workouts = entries.sorted { $0.start < $1.start }
+        self.lifts = lifts.values.map { LiftHistory(exercise: $0.exercise, variant: $0.variant, workouts: $0.workouts) }
+        self.lastTrained = lastTrained
+    }
+}
+
+/// Keeps the training log between renders, so switching ranges only filters what was read once.
+/// The log is read again when the list of workouts changes, or when anything read while
+/// building it changes (a new set, an edited exercise).
+@Observable
+final class ProgressStore {
+    /// Bumped when the log goes stale. Views that build reports read it, so they render again.
+    private(set) var revision = 0
+
+    @ObservationIgnored private var log: TrainingLog?
+    @ObservationIgnored private var source: [PersistentIdentifier] = []
+    @ObservationIgnored private var generation = 0
+    @ObservationIgnored private var reports: [ProgressRange: ProgressReport] = [:]
+    @ObservationIgnored private var reportsDay = Date.distantPast
+
+    func report(for workouts: [Workout], range: ProgressRange, now: Date = .now) -> ProgressReport {
+        _ = revision
+        let ids = workouts.map(\.persistentModelID)
+        if log == nil || ids != source {
+            generation += 1
+            let built = generation
+            log = withObservationTracking {
+                TrainingLog(workouts: workouts)
+            } onChange: { [weak self] in
+                Task { @MainActor in self?.invalidate(built) }
+            }
+            source = ids
+            reports = [:]
+        }
+        // "Last trained 3 days ago" and the current week move with the date.
+        let day = Calendar.current.startOfDay(for: now)
+        if day != reportsDay {
+            reports = [:]
+            reportsDay = day
+        }
+        if let report = reports[range] { return report }
+        let report = ProgressReport(log: log ?? TrainingLog(workouts: []), range: range, now: now)
+        reports[range] = report
+        return report
+    }
+
+    private func invalidate(_ built: Int) {
+        guard built == generation, log != nil else { return }
+        log = nil
+        revision += 1
     }
 }
 
@@ -214,30 +365,28 @@ struct ProgressReport {
     let insights: [Insight]
     let hasAnyData: Bool
 
-    init(workouts allWorkouts: [Workout], range: ProgressRange, now: Date = .now) {
+    init(log: TrainingLog, range: ProgressRange, now: Date = .now) {
         let cal = Calendar.current
-        let workouts = allWorkouts
-            .filter { !$0.isDeleted && !$0.sortedSets.isEmpty }
-            .sorted { $0.startedAt < $1.startedAt }
+        let workouts = log.workouts
+        let lifts = log.lifts
         let span = TimeInterval(range.weeks * 7 * 86400)
         let start = now.addingTimeInterval(-span)
         let previousStart = start.addingTimeInterval(-span)
-        let inRange = workouts.filter { $0.startedAt >= start }
-        let inPrevious = workouts.filter { $0.startedAt >= previousStart && $0.startedAt < start }
-        let lifts = LiftHistory.all(from: workouts)
+        let inRange = workouts.filter { $0.start >= start }
+        let inPrevious = workouts.filter { $0.start >= previousStart && $0.start < start }
 
         self.range = range
         self.start = start
         self.hasAnyData = !workouts.isEmpty
 
         // Totals, current vs the equally long period before.
-        func totals(_ list: [Workout], from: Date, to: Date) -> Totals {
+        func totals(_ list: [TrainingLog.Entry], from: Date, to: Date) -> Totals {
             var result = Totals()
             result.workouts = list.count
-            result.sets = list.reduce(0) { $0 + $1.sortedSets.count }
-            result.volumeKg = list.reduce(0) { $0 + $1.totalVolumeKg }
+            result.sets = list.reduce(0) { $0 + $1.sets }
+            result.volumeKg = list.reduce(0) { $0 + $1.volumeKg }
             result.records = lifts.reduce(0) { count, lift in
-                count + lift.sessions.filter { $0.isRecord && $0.date >= from && $0.date < to }.count
+                count + lift.sessions.lazy.filter { $0.isRecord && $0.date >= from && $0.date < to }.count
             }
             return result
         }
@@ -258,16 +407,15 @@ struct ProgressReport {
         }
         var buckets = Dictionary(uniqueKeysWithValues: weekStarts.map { ($0, Week(start: $0)) })
         for workout in workouts {
-            let key = weekStart(workout.startedAt)
-            guard buckets[key] != nil else { continue }
-            buckets[key]?.volumeKg += workout.totalVolumeKg
-            buckets[key]?.sets += workout.sortedSets.count
-            buckets[key]?.workouts += 1
+            guard buckets[workout.week] != nil else { continue }
+            buckets[workout.week]?.volumeKg += workout.volumeKg
+            buckets[workout.week]?.sets += workout.sets
+            buckets[workout.week]?.workouts += 1
         }
         self.weeks = weekStarts.compactMap { buckets[$0] }
 
         // Streak: consecutive weeks with a workout. This week only counts once it has one.
-        let trained = Set(workouts.map { weekStart($0.startedAt) })
+        let trained = Set(workouts.map(\.week))
         var streakCursor = weekStart(now)
         if !trained.contains(streakCursor) {
             streakCursor = cal.date(byAdding: .weekOfYear, value: -1, to: streakCursor) ?? streakCursor
@@ -282,16 +430,10 @@ struct ProgressReport {
 
         // Weekly sets per muscle, and when each was last trained.
         var load: [MuscleGroup: Double] = [:]
-        var lastTrained: [MuscleGroup: Date] = [:]
-        for workout in workouts {
-            for set in workout.sortedSets {
-                guard let groups = set.exercise?.muscleGroups else { continue }
-                for (index, group) in groups.enumerated() {
-                    if workout.startedAt >= start { load[group, default: 0] += index == 0 ? 1 : 0.5 }
-                    lastTrained[group] = max(lastTrained[group] ?? .distantPast, set.timestamp)
-                }
-            }
+        for workout in inRange {
+            load.merge(workout.muscleSets, uniquingKeysWith: +)
         }
+        let lastTrained = log.lastTrained
         let weekCount = Double(range.weeks)
         let muscles: [MuscleLoad] = lastTrained.keys
             .map { group -> MuscleLoad in

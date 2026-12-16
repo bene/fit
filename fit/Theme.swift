@@ -289,7 +289,7 @@ struct PillPicker<Value: Hashable>: View {
             ForEach(options, id: \.self) { option in
                 let selected = option == selection
                 Button {
-                    withAnimation(.snappy(duration: 0.25)) { selection = option }
+                    selection = option
                 } label: {
                     Text(title(option))
                         .font(.subheadline.weight(.semibold))
@@ -312,6 +312,9 @@ struct PillPicker<Value: Hashable>: View {
         }
         .padding(3)
         .background(Theme.sunken, in: .capsule)
+        // Only the pill animates. What the picker controls decides for itself, so a screen
+        // full of changing numbers doesn't cross-fade every one of them.
+        .animation(.snappy(duration: 0.25), value: selection)
         .sensoryFeedback(.selection, trigger: selection)
     }
 }

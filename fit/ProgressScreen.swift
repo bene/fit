@@ -14,53 +14,59 @@ struct ProgressScreen: View {
 
     @State private var path: [Route] = []
     @State private var showAllRecords = false
+    @State private var store = ProgressStore()
 
     var body: some View {
         NavigationStack(path: $path) {
-            let report = ProgressReport(workouts: workouts, range: range)
+            let report = store.report(for: workouts, range: range)
             ScrollView {
-                VStack(alignment: .leading, spacing: 30) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Progress")
-                            .font(.stamp(.largeTitle))
-                            .foregroundStyle(Theme.ink)
-                        Text(report.hasAnyData
-                             ? "The last \(range.phrase), compared with the \(range.phrase) before"
-                             : "Trends appear here as you log workouts")
-                            .foregroundStyle(Theme.inkSoft)
-                    }
-                    .padding(.top, 8)
-
-                    if report.hasAnyData {
-                        PillPicker(selection: $range, options: ProgressRange.allCases) { $0.short }
-
-                        OverviewCard(report: report, unit: unit)
-
-                        if !report.insights.isEmpty {
-                            VStack(alignment: .leading, spacing: 12) {
-                                SectionTitle(title: "Highlights")
-                                InsightList(insights: report.insights)
-                            }
-                        }
-
-                        WeeklyTrainingChart(weeks: report.weeks, unit: unit)
-
-                        if !report.muscles.isEmpty {
-                            MuscleLoadCard(muscles: report.muscles, range: range)
-                        }
-
-                        recordsSection(report)
-                        trendsSection(report)
-                    } else {
-                        emptyState
-                    }
-                }
-                .padding(.horizontal, 20)
-                .padding(.bottom, 32)
-                .animation(.snappy, value: range)
+                // Lazy, so a range switch only redraws the sections on screen. Content changes
+                // aren't animated as a whole: cross-fading every number on the page is drawn on
+                // the CPU and made switching ranges stutter.
+                LazyVStack(alignment: .leading, spacing: 30) { content(report) }
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 32)
             }
             .screenBackground()
             .appRoutes()
+        }
+    }
+
+    @ViewBuilder
+    private func content(_ report: ProgressReport) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Progress")
+                .font(.stamp(.largeTitle))
+                .foregroundStyle(Theme.ink)
+            Text(report.hasAnyData
+                 ? "The last \(range.phrase), compared with the \(range.phrase) before"
+                 : "Trends appear here as you log workouts")
+                .foregroundStyle(Theme.inkSoft)
+        }
+        .padding(.top, 8)
+
+        if report.hasAnyData {
+            PillPicker(selection: $range, options: ProgressRange.allCases) { $0.short }
+
+            OverviewCard(report: report, unit: unit)
+
+            if !report.insights.isEmpty {
+                VStack(alignment: .leading, spacing: 12) {
+                    SectionTitle(title: "Highlights")
+                    InsightList(insights: report.insights)
+                }
+            }
+
+            WeeklyTrainingChart(weeks: report.weeks, unit: unit)
+
+            if !report.muscles.isEmpty {
+                MuscleLoadCard(muscles: report.muscles, range: range)
+            }
+
+            recordsSection(report)
+            trendsSection(report)
+        } else {
+            emptyState
         }
     }
 
@@ -242,6 +248,7 @@ struct OverviewCard: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
                 .contentTransition(.numericText())
+                .animation(.snappy, value: value)
             Text(label)
                 .font(.footnote)
                 .foregroundStyle(Theme.inkSoft)

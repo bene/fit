@@ -4,6 +4,7 @@
 #  and composes the App Store screenshots into AppStore/Screenshots.
 #
 #  Usage (from the repo root):  Scripts/AppStoreScreenshots/make.sh [simulator-udid]
+#  Set RAW=<dir> to keep the raw captures there (handy for adjusting callout crops).
 #
 set -euo pipefail
 
@@ -30,18 +31,21 @@ xcodebuild -project "$ROOT/fit.xcodeproj" -scheme fit -configuration Debug -dest
 xcrun simctl install "$SIM" "$(find "$WORK/dd/Build/Products" -maxdepth 2 -name fit.app | head -1)"
 
 echo "› Capturing"
-mkdir -p "$WORK/raw"
-for screen in log detail workout history library today; do
+RAW=${RAW:-$WORK/raw}
+mkdir -p "$RAW"
+for screen in log progress detail workout history library today; do
   xcrun simctl terminate "$SIM" $BID 2>/dev/null || true
-  xcrun simctl launch "$SIM" $BID -demo -screen $screen >/dev/null
-  sleep 6
+  # Progress at 4 weeks: the demo history is 12 weeks long, so longer ranges have nothing to compare with.
+  xcrun simctl launch "$SIM" $BID -demo -screen $screen -progressRange weeks4 >/dev/null
+  sleep 8
   # The demo's live workout started 26 minutes ago in real time: show the real clock on Today.
   [[ $screen == today ]] && xcrun simctl status_bar "$SIM" override --time "$(date +%l:%M | tr -d ' ')" && sleep 1
-  xcrun simctl io "$SIM" screenshot "$WORK/raw/$screen.png" 2>/dev/null
+  xcrun simctl io "$SIM" screenshot "$RAW/$screen.png" 2>/dev/null
 done
 xcrun simctl status_bar "$SIM" clear
 
 echo "› Composing"
 swiftc -O -parse-as-library "${0:A:h}/compose.swift" -o "$WORK/compose"
-"$WORK/compose" "$WORK/raw" "$ROOT/fit/Assets.xcassets/AppIcon.appiconset/AppIcon.png" "$OUT"
+rm -f "$OUT"/*.png
+"$WORK/compose" "$RAW" "$ROOT/fit/Assets.xcassets/AppIcon.appiconset/AppIcon.png" "$OUT"
 rm -rf "$WORK"

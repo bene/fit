@@ -19,7 +19,9 @@ enum Route: Hashable {
 }
 
 struct ContentView: View {
+    @Environment(\.modelContext) private var modelContext
     @State private var tab: AppTab = DebugLaunch.initialTab
+    @State private var progressPath: [Route] = []
 
     var body: some View {
         TabView(selection: $tab) {
@@ -27,7 +29,7 @@ struct ContentView: View {
                 TodayView()
             }
             Tab("Progress", systemImage: "chart.line.uptrend.xyaxis", value: AppTab.progress) {
-                ProgressScreen()
+                ProgressScreen(path: $progressPath)
             }
             Tab("Exercises", systemImage: "dumbbell.fill", value: AppTab.exercises) {
                 ExerciseLibraryView()
@@ -37,6 +39,23 @@ struct ContentView: View {
             }
         }
         .tint(Theme.tint)
+        .onOpenURL(perform: open)
+    }
+
+    /// A tap on a widget: the Progress tab, or the exercise the tapped row is about.
+    private func open(_ url: URL) {
+        guard let link = DeepLink(url: url) else { return }
+        tab = .progress
+        switch link {
+        case .progress:
+            progressPath = []
+        case let .lift(id):
+            if let lift = LiftReference(id: id)?.resolve(in: modelContext) {
+                progressPath = [.exercise(lift.0, lift.1)]
+            } else {
+                progressPath = []
+            }
+        }
     }
 }
 

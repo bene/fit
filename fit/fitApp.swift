@@ -10,6 +10,17 @@ import SwiftData
 
 @main
 struct fitApp: App {
+    /// Launched with `-demo`: sample data in a throwaway store.
+    static var isDemo: Bool {
+        #if DEBUG
+        ProcessInfo.processInfo.arguments.contains("-demo")
+        #else
+        false
+        #endif
+    }
+
+    @Environment(\.scenePhase) private var scenePhase
+
     var sharedModelContainer: ModelContainer = {
         let schema = Schema([
             Exercise.self,
@@ -17,12 +28,8 @@ struct fitApp: App {
             SetEntry.self,
             Workout.self,
         ])
-        #if DEBUG
         // Launch with `-demo` to explore the app with sample data in a throwaway store.
-        let demo = ProcessInfo.processInfo.arguments.contains("-demo")
-        #else
-        let demo = false
-        #endif
+        let demo = isDemo
         let modelConfiguration = ModelConfiguration(schema: schema, isStoredInMemoryOnly: demo)
 
         do {
@@ -41,5 +48,11 @@ struct fitApp: App {
             ContentView()
         }
         .modelContainer(sharedModelContainer)
+        .onChange(of: scenePhase) { _, phase in
+            // Leaving the app: hand the latest history to the widgets.
+            if phase == .background {
+                WidgetSync.update(from: sharedModelContainer.mainContext)
+            }
+        }
     }
 }

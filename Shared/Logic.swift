@@ -16,7 +16,7 @@ enum SettingsKey {
     static let barWeightKg = "barWeightKg"
 }
 
-enum WeightUnit: String, CaseIterable, Identifiable {
+enum WeightUnit: String, CaseIterable, Identifiable, Codable {
     case kg, lb
 
     var id: String { rawValue }
@@ -59,9 +59,13 @@ enum Fmt {
     }
 
     static func set(_ set: SetEntry, _ unit: WeightUnit) -> String {
-        let bw = set.variant?.equipment == .bodyweight
-        if bw && set.weightKg == 0 { return "\(set.reps) reps" }
-        return "\(weightWithUnit(set.weightKg, unit, bodyweight: bw)) × \(set.reps)"
+        self.set(weightKg: set.weightKg, reps: set.reps, bodyweight: set.variant?.equipment == .bodyweight, unit)
+    }
+
+    /// "80 kg × 5", "+10 kg × 8" or "12 reps" for bodyweight.
+    static func set(weightKg: Double, reps: Int, bodyweight: Bool, _ unit: WeightUnit) -> String {
+        if bodyweight && weightKg == 0 { return "\(reps) reps" }
+        return "\(weightWithUnit(weightKg, unit, bodyweight: bodyweight)) × \(reps)"
     }
 
     static func volume(_ kg: Double, _ unit: WeightUnit) -> String {

@@ -8,7 +8,7 @@ import SwiftData
 
 // MARK: - Muscle groups & equipment
 
-enum MuscleGroup: String, CaseIterable, Identifiable, Codable {
+enum MuscleGroup: String, CaseIterable, Identifiable, Codable, CodingKeyRepresentable {
     case chest, back, shoulders, biceps, triceps, forearms, core, quads, hamstrings, glutes, calves
 
     var id: String { rawValue }

@@ -12,7 +12,7 @@ struct ProgressScreen: View {
     @AppStorage(SettingsKey.unit) private var unit: WeightUnit = .kg
     @AppStorage("progressRange") private var range: ProgressRange = .weeks12
 
-    @State private var path: [Route] = []
+    @Binding var path: [Route]
     @State private var showAllRecords = false
     @State private var store = ProgressStore()
 
@@ -53,7 +53,7 @@ struct ProgressScreen: View {
             if !report.insights.isEmpty {
                 VStack(alignment: .leading, spacing: 12) {
                     SectionTitle(title: "Highlights")
-                    InsightList(insights: report.insights)
+                    InsightList(insights: report.insights) { store.route(for: $0.liftID) }
                 }
             }
 
@@ -76,7 +76,7 @@ struct ProgressScreen: View {
     private func recordsSection(_ report: ProgressReport) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             // One row per lift: its latest record, and how many it set in the period.
-            let grouped = groupedRecords(report.records)
+            let grouped = report.recordsByLift
             SectionTitle(title: "New records", detail: report.records.isEmpty ? nil : "\(report.records.count) across \(grouped.count) \(grouped.count == 1 ? "exercise" : "exercises")")
             if report.records.isEmpty {
                 quietNote("No new bests in this period. Records count when a set beats your best estimated max for that exercise and variant.")
@@ -84,10 +84,9 @@ struct ProgressScreen: View {
                 let shown = showAllRecords ? grouped : Array(grouped.prefix(5))
                 VStack(spacing: 0) {
                     ForEach(Array(shown.enumerated()), id: \.element.record.id) { index, item in
-                        NavigationLink(value: Route.exercise(item.record.lift.exercise, item.record.lift.variant)) {
+                        RouteLink(route: store.route(for: item.record.lift.id)) {
                             RecordRow(record: item.record, count: item.count, unit: unit)
                         }
-                        .buttonStyle(.plain)
                         if index < shown.count - 1 {
                             Divider().overlay(Theme.line).padding(.leading, 62)
                         }
@@ -106,18 +105,6 @@ struct ProgressScreen: View {
                 .background(Theme.surface, in: .rect(cornerRadius: 20, style: .continuous))
             }
         }
-    }
-
-    private func groupedRecords(_ records: [ProgressReport.Record]) -> [(record: ProgressReport.Record, count: Int)] {
-        var order: [String] = []
-        var latest: [String: ProgressReport.Record] = [:]
-        var counts: [String: Int] = [:]
-        for record in records { // newest first
-            let key = record.lift.id
-            if latest[key] == nil { latest[key] = record; order.append(key) }
-            counts[key, default: 0] += 1
-        }
-        return order.compactMap { key in latest[key].map { (record: $0, count: counts[key] ?? 1) } }
     }
 
     // MARK: Trends
@@ -150,10 +137,9 @@ struct ProgressScreen: View {
             }
             VStack(spacing: 0) {
                 ForEach(Array(trends.enumerated()), id: \.element.id) { index, trend in
-                    NavigationLink(value: Route.exercise(trend.lift.exercise, trend.lift.variant)) {
+                    RouteLink(route: store.route(for: trend.lift.id)) {
                         TrendRow(trend: trend, stalled: stalled, unit: unit)
                     }
-                    .buttonStyle(.plain)
                     if index < trends.count - 1 {
                         Divider().overlay(Theme.line).padding(.leading, 34)
                     }
@@ -259,41 +245,17 @@ struct OverviewCard: View {
     }
 }
 
-/// "+4" with an arrow, compared with the previous period.
-struct ChangeLabel: View {
-    let change: Double
-    let hasPrevious: Bool
-    let format: (Double) -> String
-
-    var body: some View {
-        if !hasPrevious {
-            Text("No earlier data")
-                .font(.caption)
-                .foregroundStyle(Theme.inkFaint)
-        } else {
-            let up = change > 0.0001, down = change < -0.0001
-            HStack(spacing: 3) {
-                Image(systemName: up ? "arrow.up.right" : down ? "arrow.down.right" : "equal")
-                    .imageScale(.small)
-                Text(up || down ? "\(up ? "+" : "−")\(format(abs(change)))" : "Same")
-            }
-            .font(.caption.weight(.bold).monospacedDigit())
-            .foregroundStyle(up ? Theme.up : down ? Theme.down : Theme.inkSoft)
-            .accessibilityLabel(up || down ? "\(up ? "Up" : "Down") \(format(abs(change))) on the previous period" : "Same as the previous period")
-        }
-    }
-}
-
 // MARK: - Insights
 
 struct InsightList: View {
     let insights: [ProgressReport.Insight]
+    let route: (ProgressReport.Insight) -> Route?
 
     var body: some View {
         VStack(spacing: 0) {
             ForEach(insights) { insight in
                 Group {
-                    if let route = insight.route {
+                    if let route = route(insight) {
                         NavigationLink(value: route) { row(insight, chevron: true) }
                             .buttonStyle(.plain)
                     } else {
@@ -581,6 +543,21 @@ struct MuscleLoadCard: View {
 
 // MARK: - Rows
 
+/// A navigation link when there's a route, otherwise just the content.
+struct RouteLink<Content: View>: View {
+    let route: Route?
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        if let route {
+            NavigationLink(value: route) { content }
+                .buttonStyle(.plain)
+        } else {
+            content
+        }
+    }
+}
+
 struct RecordRow: View {
     let record: ProgressReport.Record
     var count = 1
@@ -594,7 +571,7 @@ struct RecordRow: View {
                 .frame(width: 34, height: 34)
                 .background(Theme.plateYellow, in: .circle)
             VStack(alignment: .leading, spacing: 2) {
-                Text(record.lift.exercise.name)
+                Text(record.lift.exerciseName)
                     .font(.subheadline.weight(.bold))
                     .foregroundStyle(Theme.ink)
                 Text(detail)
@@ -624,8 +601,8 @@ struct RecordRow: View {
 
     private var detail: String {
         var parts: [String] = []
-        if let variant = record.lift.variant { parts.append(variant.name) }
-        parts.append(Fmt.set(record.session.top, unit))
+        if let variant = record.lift.variantName { parts.append(variant) }
+        parts.append(record.lift.topSet(record.session, unit))
         if record.lift.usesWeight {
             let gain = unit.fromKg(record.gain)
             parts.append("est. max +\(Fmt.number((gain * 10).rounded() / 10)) \(unit.label)")
@@ -642,13 +619,13 @@ struct TrendRow: View {
     let unit: WeightUnit
 
     var body: some View {
-        let color = trend.lift.exercise.primaryGroup?.color ?? Theme.ink
+        let color = trend.lift.primaryGroup?.color ?? Theme.ink
         HStack(spacing: 12) {
             RoundedRectangle(cornerRadius: 3)
                 .fill(color)
                 .frame(width: 6, height: 30)
             VStack(alignment: .leading, spacing: 2) {
-                Text(trend.lift.exercise.name)
+                Text(trend.lift.exerciseName)
                     .font(.subheadline.weight(.bold))
                     .foregroundStyle(Theme.ink)
                     .lineLimit(1)
@@ -679,51 +656,16 @@ struct TrendRow: View {
     }
 
     private var subtitle: String {
-        let variant = trend.lift.variant?.name
+        let variant = trend.lift.variantName
         if stalled, let best = trend.lift.bestSession {
-            let text = "best \(Fmt.set(best.top, unit)) on \(best.date.formatted(.dateTime.day().month(.abbreviated)))"
+            let text = "best \(trend.lift.topSet(best, unit)) on \(best.date.formatted(.dateTime.day().month(.abbreviated)))"
             return variant.map { "\($0), \(text)" } ?? "B" + text.dropFirst()
         }
         return variant ?? "\(trend.points.count) sessions"
     }
 }
 
-/// A tiny line of values with the latest one marked.
-struct Sparkline: View {
-    let values: [Double]
-    let color: Color
-
-    /// At least 15% of the peak tall, so a 1-rep wobble doesn't look like a crash.
-    private var domain: ClosedRange<Double> {
-        let low = values.min() ?? 0, high = values.max() ?? 1
-        let span = max(high - low, abs(high) * 0.15, 0.001)
-        let mid = (low + high) / 2
-        return (mid - span / 2)...(mid + span / 2)
-    }
-
-    var body: some View {
-        Chart {
-            ForEach(Array(values.enumerated()), id: \.offset) { index, value in
-                LineMark(x: .value("Session", index), y: .value("Value", value))
-                    .foregroundStyle(color)
-                    .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
-                    .interpolationMethod(.monotone)
-            }
-            if let last = values.last {
-                PointMark(x: .value("Session", values.count - 1), y: .value("Value", last))
-                    .foregroundStyle(color)
-                    .symbolSize(24)
-            }
-        }
-        .chartXAxis(.hidden)
-        .chartYAxis(.hidden)
-        .chartYScale(domain: domain)
-        .chartLegend(.hidden)
-        .accessibilityHidden(true)
-    }
-}
-
 #Preview {
-    ProgressScreen()
+    ProgressScreen(path: .constant([]))
         .modelContainer(DemoData.previewContainer)
 }

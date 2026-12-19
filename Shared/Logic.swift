@@ -118,7 +118,7 @@ enum WorkoutGrouping {
         return hours * 3600
     }
 
-    static func isActive(_ workout: Workout, at date: Date = .now) -> Bool {
+    static func isActive(_ workout: Workout, at date: Date = .now, gap: TimeInterval = WorkoutGrouping.gap) -> Bool {
         !workout.isFinished && !workout.sortedSets.isEmpty && date.timeIntervalSince(workout.endedAt) <= gap
     }
 

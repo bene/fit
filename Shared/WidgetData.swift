@@ -39,8 +39,10 @@ struct ProgressSnapshot: Codable {
     }
 }
 
-/// Links from a widget into the app: `fit://progress`, `fit://lift?id=…`.
+/// Links from a widget into the app: `fit://today`, `fit://progress`, `fit://lift?id=…`.
 enum DeepLink: Equatable {
+    /// The Today tab, with the workout in progress. Where the Live Activity goes.
+    case today
     case progress
     /// An exercise and variant, by `TrainingLog.Lift.id`.
     case lift(String)
@@ -51,6 +53,8 @@ enum DeepLink: Equatable {
         var components = URLComponents()
         components.scheme = Self.scheme
         switch self {
+        case .today:
+            components.host = "today"
         case .progress:
             components.host = "progress"
         case let .lift(id):
@@ -63,6 +67,8 @@ enum DeepLink: Equatable {
     init?(url: URL) {
         guard url.scheme == Self.scheme else { return nil }
         switch url.host() {
+        case "today":
+            self = .today
         case "progress":
             self = .progress
         case "lift":

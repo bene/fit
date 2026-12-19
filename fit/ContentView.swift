@@ -40,16 +40,23 @@ struct ContentView: View {
         }
         .tint(Theme.tint)
         .onOpenURL(perform: open)
+        #if os(iOS)
+        .workoutLiveActivity()
+        #endif
     }
 
-    /// A tap on a widget: the Progress tab, or the exercise the tapped row is about.
+    /// A tap on a widget: the Progress tab, or the exercise the tapped row is about. A tap on
+    /// the Live Activity: the Today tab, with the workout in progress.
     private func open(_ url: URL) {
         guard let link = DeepLink(url: url) else { return }
-        tab = .progress
         switch link {
+        case .today:
+            tab = .today
         case .progress:
+            tab = .progress
             progressPath = []
         case let .lift(id):
+            tab = .progress
             if let lift = LiftReference(id: id)?.resolve(in: modelContext) {
                 progressPath = [.exercise(lift.0, lift.1)]
             } else {

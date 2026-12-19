@@ -2,7 +2,8 @@
 //  FitWidgets.swift
 //  fitWidgets
 //
-//  Home screen widgets, one for each card on the Progress tab.
+//  Home screen widgets, one for each card on the Progress tab, and the Live Activity
+//  for a workout in progress.
 //
 
 import SwiftUI
@@ -17,5 +18,6 @@ struct FitWidgets: WidgetBundle {
         MuscleLoadWidget()
         RecordsWidget()
         TrendsWidget()
+        WorkoutActivityWidget()
     }
 }

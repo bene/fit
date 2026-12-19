@@ -18,6 +18,7 @@ A strength-training log that puts last session's numbers next to this one, so ev
 - **Plate calculator.** Shows which plates go on each side of the bar, for 20, 15 or 10 kg bars (or the pound equivalents).
 - **Workouts that build themselves.** Sets logged close together join one workout. After a break you choose (1 to 6 hours), the next set starts a new workout. Each workout is named after what you trained, such as "Back & Biceps", "Legs" or "Full body", and gets a muscle-group breakdown.
 - **Today at a glance.** The workout in progress, a rest timer, and suggestions for what to lift next, based on what you usually pair with today's exercises.
+- **On the lock screen.** While a workout is running, a Live Activity on the lock screen, in the Dynamic Island and on Apple Watch shows what you're training, the rest timer, your sets and weight lifted so far, and your last set. Finish the workout and it shows a summary for 15 minutes.
 - **Progress tab.** Workouts, sets, volume and new records over 4 weeks, 12 weeks, 6 months or a year, compared with the period before. Highlights call out lifts that are climbing or have stalled, muscles that are overdue and changes in how often you train. Also: weekly training charts, sets per muscle each week, records and strength trends.
 - **Every lift.** Best set, estimated 1 rep max (Epley), monthly gain, records, a chart across sessions and a rep-max table for every exercise.
 - **Variants.** One exercise can have several variants (barbell, dumbbell, cable and so on). Each variant keeps its own history.
